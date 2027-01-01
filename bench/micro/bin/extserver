@@ -1,0 +1,29 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Peer server for the external network microbenchmarks (ext_ items in bin/micro; MICRO_EXT=1). Runs outside the VM (on the host)
+# (a peer outside the Akatsuki or Docker VM, like PostgreSQL or Redis).
+#
+#   docker run --rm -d --name akatsuki-bench-ext --network host -v "$PWD:/app:ro" -w /app ruby:4.0.10-slim ruby bin/extserver
+#
+# Accepts each connection on a thread, and for each one-line request (response size in bytes) returns that much data
+require "socket"
+
+port = Integer(ENV.fetch("PORT", "18090"))
+server = TCPServer.new("0.0.0.0", port)
+puts "extserver: listening on #{port}"
+$stdout.flush
+bodies = Hash.new { |h, n| h[n] = ("x" * n).freeze }
+
+loop do
+  sock = server.accept
+  Thread.new(sock) do |s|
+    while (line = s.gets)
+      s.write(bodies[Integer(line)])
+    end
+  rescue IOError, SystemCallError, ArgumentError
+    nil
+  ensure
+    s.close unless s.closed?
+  end
+end

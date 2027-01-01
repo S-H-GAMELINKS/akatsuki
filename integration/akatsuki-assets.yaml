@@ -1,0 +1,5 @@
+# For the akatsuki.yaml assets test (make -C builder test-assets). Precompiled assets are left out of the boot image and referenced from a CDN
+assets:
+  include: false
+  cdn_host: https://cdn.akatsuki.test
+  host_env: [AKATSUKI_TEST_CDN]

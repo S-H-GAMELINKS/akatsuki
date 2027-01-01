@@ -1,0 +1,56 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Prints the results of the C++ extension (akatsuki_cxx_test), one item per line (checked by integration/cxx-test.sh)
+require "bundler/setup"
+require "akatsuki_cxx_test"
+
+AkatsukiCxxTest.run.each { |k, v| puts "CXX #{k}=#{v}" }
+begin
+  AkatsukiCxxTest.raise_cxx("boom")
+rescue RuntimeError => e
+  puts "CXX raise=#{e.message}"
+end
+puts "CXX done"
+
+# /dev/urandom (opened by libc++'s std::random_device; libsass uses it during global initialisation)
+puts "CXX urandom=#{File.binread('/dev/urandom', 16).bytesize},#{File.stat('/dev/random').chardev?}"
+
+# sassc (opens libsass via ffi) and charlock_holmes (ICU). Expected values match plain Ruby on Linux
+require "sassc"
+require "charlock_holmes"
+puts "CXX sass=#{SassC::Engine.new('$w: 10px; .a { width: $w * 2; .b { color: #ff0000; } }', style: :compressed).render.strip}"
+text = "日本語のテキストです。これは文字コードの判定のテストです。吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。"
+sjis = text.encode("Shift_JIS").b
+puts "CXX icu_detect=#{CharlockHolmes::EncodingDetector.detect(sjis)[:encoding]}"
+puts "CXX icu_convert=#{CharlockHolmes::Converter.convert(sjis, 'Shift_JIS', 'UTF-8') == text}"
+puts "CXX icu_translit=#{CharlockHolmes::Transliterator.transliterate('Ærøskøbing café', 'Any-Latin; Latin-ASCII')}"
+puts "CXX gems_done"
+
+# ruby-vips (libvips and glib). JPEG, PNG and WebP read/write, GIF read, resize, EXIF orientation (libexif)
+require "vips"
+puts "CXX vips_lib=#{Vips.at_least_libvips?(8, 13)},#{Vips.unified?}"
+img = (Vips::Image.black(64, 48, bands: 3) + [255, 0, 0]).cast(:uchar)
+formats = %w[.jpg .png .webp].map do |ext|
+  back = Vips::Image.new_from_buffer(img.write_to_buffer(ext), "")
+  "#{ext}:#{back.width}x#{back.height}x#{back.bands}:#{back.get('vips-loader')}"
+end
+puts "CXX vips_formats=#{formats.join(',')}"
+gif = ["47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b"].pack("H*")
+g = Vips::Image.new_from_buffer(gif, "")
+puts "CXX vips_gif=#{g.width}x#{g.height}:#{g.get('vips-loader')}"
+t = Vips::Image.thumbnail_buffer(img.write_to_buffer(".jpg"), 32)
+puts "CXX vips_thumb=#{t.width}x#{t.height}"
+rot = img.mutate { |m| m.set_type!(GObject::GINT_TYPE, "orientation", 6) }
+t2 = Vips::Image.thumbnail_buffer(rot.write_to_buffer(".jpg"), 32)
+puts "CXX vips_exif_rotate=#{t2.width}x#{t2.height}"
+puts "CXX vips_done"
+
+# Hard links cannot be created (EPERM, as with FAT on Linux; Paperclip etc. fall back to copying)
+File.write("/tmp/akatsuki-link-src", "x")
+begin
+  File.link("/tmp/akatsuki-link-src", "/tmp/akatsuki-link-dest")
+  puts "CXX link=created"
+rescue SystemCallError => e
+  puts "CXX link=#{e.class.name.split('::').last}"
+end

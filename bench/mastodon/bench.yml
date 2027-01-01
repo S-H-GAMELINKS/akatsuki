@@ -1,0 +1,21 @@
+# Load settings for Mastodon's Web (bench/rails/bench.rb --config)
+#
+# Mastodon's production uses force_ssl, so add X-Forwarded-Proto: https, as behind a reverse proxy.
+# Host is LOCAL_DOMAIN (bench.example in the secret settings created by services.rb)
+headers:
+  - "Host: bench.example"
+  - "X-Forwarded-Proto: https"
+# Index of the user used for the user's statuses list (bench00, created by seed.rb)
+vars:
+  account:
+    get: "/api/v1/accounts/lookup?acct=bench00"
+    json: id
+paths:
+  health: /health
+  instance: /api/v1/instance
+  public_timeline: "/api/v1/timelines/public?local=true&limit=20"
+  account_statuses: "/api/v1/accounts/{account}/statuses?limit=20"
+  about_html: /about
+concurrency: [1, 5, 20]
+duration: 20
+warmup: 5

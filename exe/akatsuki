@@ -1,0 +1,23 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+#
+# The akatsuki command (Akatsuki's build tool). For usage, run akatsuki --help
+#
+# On the host, it re-runs itself inside the builder image (lib/akatsuki/launcher.rb). --version, --help and init run on
+# the host only.
+# Inside the builder (AKATSUKI_IN_BUILDER=1; builder/Dockerfile), it runs the command directly (lib/akatsuki/cli.rb).
+
+# The builder container has no locale (no LANG), so files are read as US-ASCII by default. The app's files
+# (Gemfile, --env-file, etc.) are written in UTF-8 and may contain non-ASCII comments, so read them as UTF-8
+Encoding.default_external = Encoding::UTF_8
+
+lib = File.expand_path("../lib", __dir__)
+$LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
+require "akatsuki/launcher"
+
+launcher = Akatsuki::Launcher.new(ARGV)
+if ENV["AKATSUKI_IN_BUILDER"] == "1" || launcher.host_command?
+  require "akatsuki/cli"
+  exit Akatsuki::CLI.run(ARGV)
+end
+exit launcher.exec!

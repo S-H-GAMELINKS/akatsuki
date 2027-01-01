@@ -1,0 +1,2 @@
+# No gems are used (standard library only). akatsuki build needs a Gemfile and Gemfile.lock, so they are present
+source "https://rubygems.org"

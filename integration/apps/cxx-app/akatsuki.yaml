@@ -1,0 +1,2 @@
+# Power off after printing the results (no restart)
+restart: "no"

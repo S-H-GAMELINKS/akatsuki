@@ -1,0 +1,36 @@
+# Build outputs
+cruby/build/
+**/.akatsuki/
+**/__pycache__/
+*.gem
+/pkg/
+# Secrets of the test apps (RAILS_MASTER_KEY). Kept locally only; never in the repository or the image
+integration/apps/*/config/master.key
+integration/apps/*/app/config/master.key
+# credentials.yml.enc is regenerated together with the key by integration/credentials.rb on every test run
+integration/apps/*/config/credentials.yml.enc
+integration/apps/*/app/config/credentials.yml.enc
+integration/apps/*/.docker-secrets.env
+integration/apps/*/build-docker/
+# Benchmark working directory (including the secrets file secrets.env) and results
+bench/*/work/
+bench/*/results/
+# Local tool state (not committed)
+.yorishiro/
+# Upstream sources (rake vendor fetches them per vendor/sources.yml). Only the locations and the SHA-256 table go in the
+# repository
+/vendor/*
+!/vendor/sources.yml
+!/vendor/SHA256SUMS
+!/vendor/gems/
+/vendor/gems/*
+!/vendor/gems/SHA256SUMS
+!/vendor/gems/rails/
+/vendor/gems/rails/*
+!/vendor/gems/rails/SHA256SUMS
+# Fetched into the builder context (builder/Makefile fetches them and verifies their SHA-256)
+/builder/microkit-sdk-*.tar.gz
+/builder/cloud-hypervisor/
+# Planning notes kept locally for now (not in the repository)
+/docs/clouds.md
+/docs/memory.md

@@ -1,0 +1,12 @@
+# For the akatsuki.yaml test (make -C builder test-config). Runs apps/blog with a larger configuration than the defaults.
+# With a 2GiB heap, QEMU memory exceeds 2.75G, and q35 places the part above 2G above 4G (high physical memory is used too)
+memory:
+  heap: 2GiB
+  tmpfs: 128MiB
+  jit: 96MiB
+limits:
+  threads: 64
+  sockets: 64
+restart: on-failure:3
+stop_timeout: 20s
+watchdog_timeout: 2m

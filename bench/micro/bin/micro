@@ -1,0 +1,271 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Pure Ruby microbenchmarks (the same script runs on Akatsuki and Docker; bench/README.md)
+#
+# Uses only the standard library (no gems, no Rails). Each benchmark is repeated ROUNDS times, and the median excluding the
+# first round (which includes YJIT compile time) is reported. Finally prints a single MICROBENCH line (JSON)
+require "json"
+
+ROUNDS = Integer(ENV.fetch("ROUNDS", "7"))
+
+# MICRO_YJIT=1: enable YJIT (the same way on Akatsuki and Docker; same as ruby --yjit)
+if ENV["MICRO_YJIT"] == "1"
+  abort "MICRO_YJIT=1, but this Ruby has no YJIT" unless defined?(RubyVM::YJIT.enable)
+
+  RubyVM::YJIT.enable
+end
+
+# MICRO_NET=1: run as the network microbenchmark server (bin/netserver; the load is applied by net.rb on the host)
+if ENV["MICRO_NET"] == "1"
+  load File.expand_path("netserver", __dir__)
+  exit
+end
+
+def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+def fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2)
+
+# binary-trees (The Computer Language Benchmarks Game)
+def tree(depth) = depth.zero? ? [nil, nil] : [tree(depth - 1), tree(depth - 1)]
+def check(t) = t[0] ? 1 + check(t[0]) + check(t[1]) : 1
+
+# n-body (floating point)
+class Body
+  attr_accessor :x, :y, :z, :vx, :vy, :vz, :mass
+
+  def initialize(x, y, z, vx, vy, vz, mass)
+    @x, @y, @z, @vx, @vy, @vz, @mass = x, y, z, vx, vy, vz, mass
+  end
+end
+
+def nbody(steps)
+  bodies = Array.new(5) { |i| Body.new(i * 1.1, i * 0.7, i * 0.3, 0.01 * i, 0.02, 0.0, 1.0 + i) }
+  dt = 0.01
+  steps.times do
+    bodies.each_with_index do |b, i|
+      (i + 1...bodies.size).each do |j|
+        o = bodies[j]
+        dx = b.x - o.x
+        dy = b.y - o.y
+        dz = b.z - o.z
+        d2 = dx * dx + dy * dy + dz * dz + 0.01
+        mag = dt / (d2 * Math.sqrt(d2))
+        b.vx -= dx * o.mass * mag
+        b.vy -= dy * o.mass * mag
+        b.vz -= dz * o.mass * mag
+        o.vx += dx * b.mass * mag
+        o.vy += dy * b.mass * mag
+        o.vz += dz * b.mass * mag
+      end
+    end
+    bodies.each do |b|
+      b.x += dt * b.vx
+      b.y += dt * b.vy
+      b.z += dt * b.vz
+    end
+  end
+  bodies[0].x
+end
+
+def nsieve(m)
+  flags = Array.new(m, true)
+  count = 0
+  2.upto(m - 1) do |i|
+    next unless flags[i]
+
+    (i + i).step(m - 1, i) { |j| flags[j] = false }
+    count += 1
+  end
+  count
+end
+
+WORDS = %w[akatsuki sel4 microkit ruby rails mastodon puma sidekiq redis postgres kvm cloud].freeze
+Pair = Struct.new(:a, :b)
+
+# Network (TCP, 127.0.0.1): run a server thread in the same process. Like Puma, accept each connection on a thread and
+# return a fixed-size response per one-line request. The server and connection are created once per size and reused every round (keep-alive)
+require "socket"
+def net_server(size)
+  ($net_servers ||= {})[size] ||= begin
+    server = TCPServer.new("127.0.0.1", 0)
+    body = ("x" * size).freeze
+    Thread.new do
+      loop do
+        sock = server.accept
+        Thread.new(sock) do |s|
+          s.write(body) while s.gets
+        rescue IOError, SystemCallError
+          nil
+        ensure
+          s.close unless s.closed?
+        end
+      end
+    end
+    server.addr[1]
+  end
+end
+
+def net_client(size)
+  ($net_clients ||= {})[size] ||= TCPSocket.new("127.0.0.1", net_server(size))
+end
+
+def net_roundtrips(size, count)
+  sock = net_client(size)
+  count.times do
+    sock.write("GET /\n")
+    sock.read(size)
+  end
+  count
+end
+
+# External network (MICRO_EXT=1): connect over TCP to bin/extserver outside the VM (on the host). Takes the same path as
+# connections to PostgreSQL or Redis (virtio-net and sDDF on Akatsuki; the VM kernel and Docker bridge on Docker). The peer
+# address is MICRO_EXT_HOST (default: the host's Docker bridge, reachable from QEMU user-mode networking)
+EXT_HOST = ENV.fetch("MICRO_EXT_HOST", "172.18.0.1")
+EXT_PORT = Integer(ENV.fetch("MICRO_EXT_PORT", "18090"))
+
+def ext_client
+  $ext_client ||= TCPSocket.new(EXT_HOST, EXT_PORT)
+end
+
+def ext_roundtrips(size, count)
+  sock = ext_client
+  request = "#{size}\n"
+  count.times do
+    sock.write(request)
+    sock.read(size)
+  end
+  count
+end
+
+EXT_BENCHES = {
+  "ext_roundtrip_16B(2k)" => -> { ext_roundtrips(16, 2000) },
+  "ext_roundtrip_4KB(1k)" => -> { ext_roundtrips(4096, 1000) },
+  "ext_roundtrip_64KB(200)" => -> { ext_roundtrips(65_536, 200) },
+  "ext_connect(200)" => lambda {
+    200.times do
+      s = TCPSocket.new(EXT_HOST, EXT_PORT)
+      s.write("16\n")
+      s.read(16)
+      s.close
+    end
+  }
+}.freeze
+
+BENCHES = {
+  "fib(28)" => -> { fib(28) },
+  "while_loop(3M)" => -> { i = 0; s = 0; while i < 3_000_000; s += i; i += 1; end; s },
+  "binary_trees(17)" => -> { check(tree(17)) },
+  "nbody(20k)" => -> { nbody(20_000) },
+  "nsieve(500k)" => -> { nsieve(500_000) },
+  "hash(200k)" => -> { h = {}; 200_000.times { |i| h["k#{i}"] = i }; s = 0; 200_000.times { |i| s += h["k#{i}"] }; s },
+  "string(100k)" => -> { s = +""; 100_000.times { |i| s << WORDS[i % 12] << " " }; s.split.map(&:upcase).join(",").size },
+  "array_sort_map(300k)" => -> { a = Array.new(300_000) { |i| (i * 7919) % 300_007 }; a.sort.map { |x| x * 2 }.sum },
+  "object_alloc(500k)" => -> { a = nil; 500_000.times { |i| a = Pair.new(i, a && a.a) }; a.a },
+  "json(2k)" => -> { d = { "items" => Array.new(100) { |i| { "id" => i, "name" => "x" * 20 } } }; 2000.times { JSON.parse(JSON.generate(d)) }.size },
+  # Thread switching (the OS part; in Puma's request handling it happens at every IO wait and lock)
+  "thread_queue_pingpong(10k)" => lambda {
+    a = Thread::Queue.new
+    b = Thread::Queue.new
+    t = Thread.new { 10_000.times { b << a.pop } }
+    10_000.times { |i| a << i; b.pop }
+    t.join
+  },
+  "mutex_condvar(10k)" => lambda {
+    m = Thread::Mutex.new
+    c = Thread::ConditionVariable.new
+    turn = 0
+    t = Thread.new { 10_000.times { m.synchronize { c.wait(m) while turn != 1; turn = 0; c.signal } } }
+    10_000.times { m.synchronize { turn = 1; c.signal; c.wait(m) while turn != 0 } }
+    t.join
+  },
+  "io_pipe_pingpong(10k)" => lambda {
+    r1, w1 = IO.pipe
+    r2, w2 = IO.pipe
+    t = Thread.new { 10_000.times { w2.write(r1.read(1)) } }
+    10_000.times { w1.write("x"); r2.read(1) }
+    t.join
+    [r1, w1, r2, w2].each(&:close)
+  },
+  "tcp_roundtrip_16B(5k)" => -> { net_roundtrips(16, 5000) },
+  "tcp_roundtrip_4KB(2k)" => -> { net_roundtrips(4096, 2000) },
+  "tcp_roundtrip_64KB(300)" => -> { net_roundtrips(65_536, 300) },
+  "tcp_connect(500)" => lambda {
+    port = net_server(16)
+    500.times do
+      s = TCPSocket.new("127.0.0.1", port)
+      s.write("GET /\n")
+      s.read(16)
+      s.close
+    end
+  }
+}.freeze
+
+# MICRO_DIAG=1: isolate slow operations (split array operations into stages, large allocations only, also print GC count and time)
+DIAG = {
+  "diag_array_new_block(300k)" => -> { Array.new(300_000) { |i| (i * 7919) % 300_007 }.size },
+  "diag_array_new_fill(300k)" => -> { Array.new(300_000, 1).size },
+  "diag_sort(300k)" => -> { $diag_a ||= Array.new(300_000) { |i| (i * 7919) % 300_007 }; $diag_a.sort.size },
+  "diag_map(300k)" => -> { $diag_a ||= Array.new(300_000) { |i| (i * 7919) % 300_007 }; $diag_a.map { |x| x * 2 }.size },
+  "diag_sum(300k)" => -> { $diag_a ||= Array.new(300_000) { |i| (i * 7919) % 300_007 }; $diag_a.sum },
+  "diag_big_string_alloc(2.4MB x 100)" => -> { 100.times { String.new(capacity: 2_400_000) } },
+  "diag_small_string_alloc(200k)" => -> { 200_000.times { |i| "k#{i}" } },
+  "diag_gc_start(x10)" => -> { 10.times { GC.start } },
+  # Object allocation (without json, create in C about the same strings and small hashes as JSON parsing does)
+  "diag_alloc_strings(600k)" => -> { $diag_ss ||= (["x" * 20] * 300).join(","); 2000.times { $diag_ss.split(",") }.size },
+  "diag_alloc_small_hashes(200k)" => -> { $diag_hp ||= Array.new(200_000, [["id", 1], ["name", "x"]]); $diag_hp.map(&:to_h).size },
+  "diag_alloc_arrays(200k)" => -> { $diag_ap ||= Array.new(200_000, [1, 2]); $diag_ap.map(&:dup).size },
+  # TCP round-trip time per size (look for sizes that are slowed by segment remainders or waiting for ACKs)
+  "diag_tcp_16000x10" => -> { net_roundtrips(16_000, 10) },
+  "diag_tcp_20000x10" => -> { net_roundtrips(20_000, 10) },
+  "diag_tcp_32000x10" => -> { net_roundtrips(32_000, 10) },
+  "diag_tcp_48000x10" => -> { net_roundtrips(48_000, 10) },
+  "diag_tcp_64000x10" => -> { net_roundtrips(64_000, 10) },
+  "diag_tcp_65536x10" => -> { net_roundtrips(65_536, 10) },
+  # Split json(2k) into generation and parsing (same document)
+  "diag_json_generate(2k)" => -> { $diag_jd ||= { "items" => Array.new(100) { |i| { "id" => i, "name" => "x" * 20 } } }; 2000.times { JSON.generate($diag_jd) }.size },
+  "diag_json_parse(2k)" => -> { $diag_js ||= JSON.generate({ "items" => Array.new(100) { |i| { "id" => i, "name" => "x" * 20 } } }); 2000.times { JSON.parse($diag_js) }.size }
+}.freeze
+benches = ENV["MICRO_DIAG"] == "1" ? DIAG : BENCHES
+# MICRO_EXT=1: also run the external network items (run bin/extserver on the host first)
+benches = benches.merge(EXT_BENCHES).freeze if ENV["MICRO_EXT"] == "1"
+# MICRO_ONLY=regex: run only benchmarks whose names match (for isolation)
+benches = benches.select { |name, _| name.match?(Regexp.new(ENV["MICRO_ONLY"])) } if ENV["MICRO_ONLY"]
+
+results = {}
+benches.each do |name, fn|
+  # MICRO_GC_BETWEEN: GC before each benchmark (full: GC.start; compact: also GC.compact; to see the effect of the previous benchmark's heap state)
+  case ENV["MICRO_GC_BETWEEN"]
+  when "full" then GC.start
+  when "compact" then GC.start; GC.compact
+  when "off" then GC.start; GC.disable
+  end
+  gc0 = GC.stat
+  gc_ms0 = gc0[:time] || 0
+  gcs = []
+  times = Array.new(ROUNDS) do
+    c0 = GC.count
+    t0 = now
+    fn.call
+    t = (now - t0) * 1000
+    gcs << GC.count - c0
+    t
+  end
+  # MICRO_VERBOSE=1: print every round's time (and that round's GC count) (to see whether speed changes over time or overlaps with GC)
+  if ENV["MICRO_VERBOSE"] == "1"
+    puts "#{name} rounds: #{times.zip(gcs).map { |t, g| "#{t.round(1)}(gc#{g})" }.join(' ')}"
+  end
+  rest = times.drop(1).sort
+  gc1 = GC.stat
+  results[name] = { "median_ms" => rest[rest.size / 2].round(2), "first_ms" => times[0].round(2),
+                    "gc_count" => gc1[:count] - gc0[:count], "gc_ms" => ((gc1[:time] || 0) - gc_ms0) }
+  puts format("%-22s median %9.2f ms  (first %9.2f ms, GC %d times %d ms in all rounds)", name,
+              results[name]["median_ms"], results[name]["first_ms"], results[name]["gc_count"], results[name]["gc_ms"])
+end
+yjit = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled?
+# MICRO_YJIT_STATS=1: print YJIT statistics (those available without --yjit-stats) (to compare YJIT behavior on Akatsuki and Docker)
+if yjit && ENV["MICRO_YJIT_STATS"] == "1"
+  RubyVM::YJIT.runtime_stats.sort_by { |k, _| k.to_s }.each { |k, v| puts "YJITSTAT #{k} #{v}" if v.is_a?(Numeric) }
+end
+puts "MICROBENCH #{JSON.generate({ 'ruby' => RUBY_DESCRIPTION, 'yjit' => yjit, 'results' => results })}"

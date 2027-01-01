@@ -1,0 +1,2 @@
+# Benchmark work directory and results (bench/run.rb). Not included in the app (boot image and Docker image)
+work/

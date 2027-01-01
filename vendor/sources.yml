@@ -1,0 +1,57 @@
+# Upstream sources (not Akatsuki code, so not in the repository). rake vendor (tools/vendor.rb) fetches them into
+# vendor/.
+# The builder image copies vendor/ in as is (COPY vendor), so the sources also ship in the image when it is distributed.
+#
+#   files:  files to fetch (path under vendor/: URL). SHA-256 is verified against vendor/SHA256SUMS
+#   gems:   fetch and verify the .gem files listed in that directory's SHA256SUMS from rubygems.org (directory: path
+#           under vendor/)
+#   unpack: extract fetched archives (unless into exists; only: extract only that directory inside the archive)
+#   git:    shallow-fetch a git repository at exactly that commit (directory: { url, commit })
+#
+# When bumping a version, update both the URL and the SHA-256 (or commit). How each source was verified is noted in the
+# sections of cruby/native.mk
+files:
+  # CRuby (cruby/Makefile)
+  ruby-4.0.10.tar.gz: https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.10.tar.gz
+  # FatFs R0.16 (ChaN; the fs PD in runtime/runtime.mk)
+  fatfs/ff16.zip: https://elm-chan.org/fsw/ff/arc/ff16.zip
+  native/zlib-1.3.2.tar.gz: https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
+  native/yaml-0.2.5.tar.gz: https://github.com/yaml/libyaml/releases/download/0.2.5/yaml-0.2.5.tar.gz
+  native/openssl-3.5.10.tar.gz: https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+  native/postgresql-19.0.tar.bz2: https://ftp.postgresql.org/pub/source/v19.0/postgresql-19.0.tar.bz2
+  native/mariadb-connector-c-3.4.12-src.tar.gz: https://archive.mariadb.org/connector-c-3.4.12/mariadb-connector-c-3.4.12-src.tar.gz
+  native/libidn-1.44.tar.gz: https://ftp.gnu.org/gnu/libidn/libidn-1.44.tar.gz
+  native/mimalloc-3.6.1.tar.gz: https://github.com/microsoft/mimalloc/archive/v3.6.1.tar.gz
+  native/jemalloc-5.3.0.tar.bz2: https://github.com/jemalloc/jemalloc/releases/download/5.3.0/jemalloc-5.3.0.tar.bz2
+  native/llvm-project-19.1.7.src.tar.xz: https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/llvm-project-19.1.7.src.tar.xz
+  native/icu4c-77_1-src.tgz: https://github.com/unicode-org/icu/releases/download/release-77-1/icu4c-77_1-src.tgz
+  native/libffi-3.8.3.tar.gz: https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz
+  native/pcre2-10.50.tar.bz2: https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2
+  native/expat-2.11.0.tar.bz2: https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.bz2
+  native/libjpeg-turbo-3.2.2.tar.gz: https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2.tar.gz
+  native/libpng-1.6.59.tar.xz: https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz
+  native/libwebp-1.6.0.tar.gz: https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
+  native/libexif-0.6.26.tar.bz2: https://github.com/libexif/libexif/releases/download/v0.6.26/libexif-0.6.26.tar.bz2
+  native/glib-2.88.4.tar.xz: https://download.gnome.org/sources/glib/2.88/glib-2.88.4.tar.xz
+  native/vips-8.19.0.tar.xz: https://github.com/libvips/libvips/releases/download/v8.19.0/vips-8.19.0.tar.xz
+
+gems:
+  # Puma, nio4r, Rack (cruby/Makefile builds the C extensions)
+  - gems
+  # Default gems of a Rails app (akatsuki build --offline, and libxml2 for nokogiri; generated from CHECKSUMS in the
+  # Gemfile.lock of integration/apps/hello-rails/app)
+  - gems/rails
+
+unpack:
+  - { archive: fatfs/ff16.zip, into: fatfs/source, only: source }
+  - { archive: gems/puma-8.2.0.gem, into: gems/puma-8.2.0 }
+  - { archive: gems/nio4r-2.7.5.gem, into: gems/nio4r-2.7.5 }
+  - { archive: gems/rack-3.2.9.gem, into: gems/rack-3.2.9 }
+
+git:
+  # sDDF (the driver framework, and lwIP)
+  sddf: { url: https://github.com/au-ts/sddf.git, commit: 94cdb7e3e61b050a87eefc98da912d5a6ee4c5c2 }
+  # musl for seL4
+  musllibc: { url: https://github.com/seL4/musllibc.git, commit: b0005f86fecbd6d0257b15363a5b013446914265 }
+  # acacia (generates the system description; used by runtime/meta.py)
+  acacia: { url: https://github.com/au-ts/microkit_acacia.git, commit: 7f24fd025f5658cee55ff8758991907335224632 }

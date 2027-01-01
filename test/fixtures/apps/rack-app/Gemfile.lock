@@ -1,0 +1,15 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    debug (1.11.0)
+    rack (3.2.9)
+
+PLATFORMS
+  ruby
+
+DEPENDENCIES
+  debug
+  rack
+
+BUNDLED WITH
+   4.0.6

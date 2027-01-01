@@ -1,0 +1,24 @@
+<div id="<%= dom_id post %>">
+  <div>
+    <strong>Title:</strong>
+    <%= post.title %>
+  </div>
+
+  <div>
+    <strong>Body:</strong>
+    <%= post.body %>
+  </div>
+
+  <div>
+    <strong>Summary:</strong>
+    <%= post.summary || "(pending)" %>
+  </div>
+
+  <% if post.attachment.attached? %>
+    <div>
+      <strong>Attachment:</strong>
+      <%= link_to post.attachment.filename, rails_blob_path(post.attachment, disposition: "attachment") %>
+      (<%= number_to_human_size(post.attachment.byte_size) %>)
+    </div>
+  <% end %>
+</div>

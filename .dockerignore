@@ -1,0 +1,16 @@
+# Excluded from the build context of the builder image (builder/Dockerfile). The Dockerfile COPYs only what it needs,
+# but this keeps the context small and keeps secrets from being sent
+.git
+.yorishiro
+test
+integration
+bench
+docs
+cruby/build
+**/.akatsuki
+**/__pycache__
+builder/*.env
+# Secret keys never go into the image
+**/master.key
+**/credentials/*.key
+**/*.env

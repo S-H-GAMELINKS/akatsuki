@@ -1,0 +1,2 @@
+# Power off when the benchmark finishes (do not restart)
+restart: "no"

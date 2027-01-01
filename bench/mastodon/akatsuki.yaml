@@ -1,0 +1,52 @@
+# Boot image configuration for the benchmark Mastodon Web (akatsuki build -c bench/mastodon/akatsuki.yaml)
+#
+# Mastodon's Dockerfile has no CMD; docker-compose.yml splits web and sidekiq via command. This is the same as web
+command: [bundle, exec, puma, -C, config/puma.rb]
+# Assets are built with vite (Node.js). Those built on the Docker side have been extracted into work/app by assets.rb
+skip_build_steps: [assets:precompile]
+# The result (minus Mastodon's .dockerignore) is taken from the app directory
+prebuilt: [public/assets, public/packs]
+memory:
+  # Heap peak after running bench.rb 3 times in a row is 501MiB (after reducing heap fragmentation;
+  # it also ran with 512MiB but with only 2% headroom). Add a bit over 10% headroom
+  heap: 560MiB
+  # tmp holds only bootsnap's load-path cache, about 0.4MiB (the compile cache of about 20MiB is disabled by akatsuki build). This benchmark does not accept image or video uploads, but in production Mastodon uses /tmp to
+  # process them, so increase it to match the accepted sizes. The YJIT region (jit) is the default 48MiB (13MiB used)
+  tmpfs: 16MiB
+# What to leave out of the archive (not read at run time; docs/spec.md §14.7). The front-end JavaScript
+# and CSS sources are already bundled into public/packs by the build. Of app/javascript, Ruby reads at run time only inline/ (.js),
+# emoji_map.json, and images and icons (images, material-icons, phosphor-icons)
+exclude:
+  # Services that use nsfw-rb (loaded by eager load; nsfw-rb is excluded with gems.without). The libvips initializer
+  # (config/initializers/vips.rb) is kept since 2026-12-28 (it uses the libvips built by Akatsuki)
+  - app/services/media_nsfw_check_service.rb
+  - spec/
+  - docs/
+  - .yarn/
+  - .github/
+  - streaming/
+  - public/packs/**/*.map
+  - app/javascript/styles/
+  - app/javascript/fonts/
+  - app/javascript/**/*.ts
+  - app/javascript/**/*.tsx
+  - app/javascript/**/*.js
+  - app/javascript/**/*.jsx
+  - app/javascript/**/*.scss
+  - "!app/javascript/inline/"
+# Leave built assets out of the boot image and reference them from a CDN. The only thing Mastodon's
+# Ruby reads at run time is the manifest in public/packs/.vite (kept). Emoji images and OCR data are also loaded by the
+# front end from CDN_HOST. cdn.bench.example is a benchmark name (bench.rb fetches only HTML and the API, so it need not exist)
+assets:
+  include: false
+  cdn_host: https://cdn.bench.example
+  paths: [public/packs, public/assets, public/emoji, public/ocr]
+  host_env: [CDN_HOST]
+limits:
+  threads: 64
+  sockets: 64
+# Exclude gems that cannot run on Akatsuki yet. Mastodon's files are not modified (akatsuki build removes them from copies of
+# the Gemfile and Gemfile.lock in the work directory). nsfw-rb (classifies status images) opens a prebuilt onnxruntime (a C++
+# machine learning library) with ffi. charlock_holmes (ICU) and sassc (libsass) work since 2026-12-28
+gems:
+  without: [nsfw-rb]

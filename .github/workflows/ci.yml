@@ -1,0 +1,99 @@
+# CI (see "Development" in README.md)
+#
+#   test   Ruby tests (rake test, including CLI input/output; uses neither the builder image nor KVM)
+#   build  Builds the builder image (make -C builder image), runs akatsuki build on the test apps with that image,
+#          and checks the outputs (integration/build-check.sh). No VM is booted, so KVM is not needed
+#
+# Integration tests that boot a VM (rake integration; needs KVM) and distribution of the image and the gem are not here
+# yet.
+# Actions are pinned by commit, not by tag (tags can be moved). When bumping, update the version in the comment too
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Ruby tests (Ruby ${{ matrix.ruby }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The latest release of the lowest series allowed by required_ruby_version in akatsuki.gemspec, and
+        # .ruby-version (the same version as the builder image's CRuby; checked by test/unit/ruby_version_test.rb)
+        ruby: ["3.4.13", ".ruby-version"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+      - name: rake test
+        run: rake test
+
+  build:
+    name: Builder image and app builds
+    runs-on: ubuntu-24.04
+    # The first run builds musl, the C libraries (LLVM libc++, ICU, libvips, etc.) and CRuby, so it takes a long time
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
+        with:
+          ruby-version: .ruby-version
+
+      # The builder image exceeds 7GB and needs even more during the build. Remove unused tools on the runner to free
+      # space
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          sudo docker image prune --all --force
+          df -h /
+
+      # Upstream sources (rake vendor). If the locations and the SHA-256 table are unchanged, reuse what the previous
+      # run fetched
+      - name: Cache vendor/
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/*
+            !vendor/sources.yml
+            !vendor/SHA256SUMS
+          key: vendor-${{ hashFiles('vendor/sources.yml', 'vendor/SHA256SUMS', 'vendor/gems/SHA256SUMS', 'vendor/gems/rails/SHA256SUMS') }}
+      - name: rake vendor
+        run: rake vendor
+
+      - name: Build the builder image
+        run: make -C builder image REVISION=${{ github.sha }}
+      - name: Builder image size
+        run: docker image ls akatsuki/builder
+
+      # blog (Rails 8 and SQLite) and cxx-app (C++ gems: sassc, charlock_holmes with ICU, ruby-vips with libvips)
+      - name: Build the test apps and check the artifacts
+        run: sh integration/build-check.sh blog cxx-app
+
+      # Keep only manifest.json (version, configuration, licenses of components and gems, SHA-256 of each file); the
+      # boot image is large, so it is not kept
+      - name: Upload the manifests
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifests
+          path: integration/apps/*/.akatsuki/ci/dist/manifest.json
+          if-no-files-found: ignore

@@ -1,0 +1,10 @@
+source "https://rubygems.org"
+# integration/gems/akatsuki_cxx_test (built with gem build by cxx-test.sh and passed with --gems)
+gem "akatsuki_cxx_test"
+# Gems that use C++ libraries (fetched from rubygems.org): sassc opens libsass via ffi, charlock_holmes links ICU.
+# No CHECKSUMS in Gemfile.lock (the test gem is rebuilt with gem build on every test, so its SHA-256 changes;
+# akatsuki build verifies rubygems.org gems against values from the rubygems.org API)
+gem "sassc", "2.4.0"
+gem "charlock_holmes", "0.7.9"
+# Gem that opens libvips and glib via ffi (statically links the libvips Akatsuki builds)
+gem "ruby-vips", "2.3.0"

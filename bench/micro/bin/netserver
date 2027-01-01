@@ -1,0 +1,43 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Server for the network microbenchmarks (bench/README.md; loaded by bin/micro when MICRO_NET=1)
+#
+# A small HTTP/1.1 server using only the standard library. Uses neither Rails nor Puma, measuring only the network path
+# and Ruby's socket handling. Like Puma, accepts each connection on a thread and keeps answering requests on the same connection with keep-alive.
+# The response body size is selected by path (/16, /4k, /32k, /256k; sizes close to Mastodon's /health, /api/v1/instance, /about, etc.).
+# The response writes the headers and body in a single write
+require "socket"
+
+BODIES = {
+  "/16" => "x" * 16,
+  "/4k" => "x" * 4096,
+  "/32k" => "x" * 32_768,
+  "/256k" => "x" * 262_144
+}.transform_values(&:freeze).freeze
+
+port = Integer(ENV.fetch("PORT", "3000"))
+server = TCPServer.new("0.0.0.0", port)
+puts "netserver: listening on #{port} (#{BODIES.keys.join(' ')})"
+$stdout.flush
+
+def serve(sock)
+  while (line = sock.gets)
+    path = line.split(" ", 3)[1]
+    while (header = sock.gets)
+      break if header == "\r\n"
+    end
+    body = BODIES[path] || BODIES["/16"]
+    sock.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: #{body.bytesize}\r\n" \
+               "Connection: keep-alive\r\n\r\n#{body}")
+  end
+rescue IOError, SystemCallError
+  nil
+ensure
+  sock.close unless sock.closed?
+end
+
+loop do
+  sock = server.accept
+  Thread.new(sock) { |s| serve(s) }
+end
